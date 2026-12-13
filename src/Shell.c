@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -315,10 +316,42 @@ static void do_execute(struct Shell *this, const struct StringVector *args)
         perror("malloc");
         return;
     }
+
+    // fichiers des redirections et NULL s il n y en a pas
+    char *entree = NULL;
+    char *sortie = NULL;
+
+    // on range les mots dans argv sauf les redirections
+    // un < ou un > est suivi du nom du fichier qu on garde à part
+    size_t nb_argv = 0;
     for (size_t i = 0; i < nb_args; i++) {
-        argv[i] = string_vector_get(args, i);
+        char *mot = string_vector_get(args, i);
+        if (strcmp(mot, "<") == 0 || strcmp(mot, ">") == 0) {
+            if (i + 1 >= nb_args) {
+                fprintf(stderr, "redirection sans nom de fichier\n");
+                free(argv);
+                return;
+            }
+            if (mot[0] == '<') {
+                entree = string_vector_get(args, i + 1);
+            } else {
+                sortie = string_vector_get(args, i + 1);
+            }
+            // on saute le nom du fichier
+            i++;
+        } else {
+            argv[nb_argv] = mot;
+            nb_argv++;
+        }
     }
-    argv[nb_args] = NULL;
+    argv[nb_argv] = NULL;
+
+    // il ne reste que des redirections donc pas de commande à lancer
+    if (nb_argv == 0) {
+        fprintf(stderr, "redirection sans commande\n");
+        free(argv);
+        return;
+    }
 
     fflush(stdout);
     pid_t pid = fork();
@@ -328,6 +361,40 @@ static void do_execute(struct Shell *this, const struct StringVector *args)
         return;
     }
     if (pid == 0) {
+        // redirection de l entrée
+        // la commande lit dans le fichier au lieu du terminal
+        if (entree != NULL) {
+            // ouverture du fichier à lire
+            int fdInput = open(entree, O_RDONLY);
+            if (fdInput == -1) {
+                perror(entree);
+                _exit(1);
+            }
+            // l entrée standard pointe maintenant sur le fichier
+            dup2(fdInput, STDIN_FILENO);
+            // on ferme le fichier une fois la redirection faite
+            close(fdInput);
+        }
+
+        // redirection de la sortie
+        // la commande écrit dans le fichier au lieu du terminal
+        if (sortie != NULL) {
+            // o_creat crée le fichier s il n existe pas
+            // o_wronly ouvre le fichier en écriture seulement
+            // o_trunc remplace ce qui est déjà écrit dans le fichier
+            // 0644 donne les droits comme avec chmod
+            int fdOut = open(sortie, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+            if (fdOut == -1) {
+                perror(sortie);
+                _exit(1);
+            }
+            // la sortie standard pointe maintenant sur le fichier
+            dup2(fdOut, STDOUT_FILENO);
+            // on ferme le fichier une fois la redirection faite
+            close(fdOut);
+        }
+
+        // on lance la commande qui garde les redirections
         execvp(argv[0], argv);
         perror(argv[0]);
         _exit(127);
