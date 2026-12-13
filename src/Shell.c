@@ -298,6 +298,72 @@ static void do_wait(struct Shell *this, const struct StringVector *args)
     }
 }
 
+#define MAX_CMDS 64
+
+static bool preparer_segment(const struct StringVector *args, size_t debut, size_t fin,
+                             char **argv, char **entree, char **sortie)
+{
+    *entree = NULL;
+    *sortie = NULL;
+    size_t nb_argv = 0;
+
+    for (size_t i = debut; i < fin; i++) {
+        char *mot = string_vector_get(args, i);
+        if (strcmp(mot, "<") == 0 || strcmp(mot, ">") == 0) {
+            if (i + 1 >= fin) {
+                fprintf(stderr, "redirection sans nom de fichier\n");
+                return false;
+            }
+            if (mot[0] == '<') {
+                *entree = string_vector_get(args, i + 1);
+            } else {
+                *sortie = string_vector_get(args, i + 1);
+            }
+            i++;
+        } else {
+            argv[nb_argv] = mot;
+            nb_argv++;
+        }
+    }
+    argv[nb_argv] = NULL;
+
+    if (nb_argv == 0) {
+        fprintf(stderr, "redirection sans commande\n");
+        return false;
+    }
+    return true;
+}
+
+static void appliquer_redirections(const char *entree, const char *sortie)
+{
+    if (entree != NULL) {
+        int fdInput = open(entree, O_RDONLY);
+        if (fdInput == -1) {
+            perror(entree);
+            _exit(1);
+        }
+        dup2(fdInput, STDIN_FILENO);
+        close(fdInput);
+    }
+
+    if (sortie != NULL) {
+        int fdOut = open(sortie, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        if (fdOut == -1) {
+            perror(sortie);
+            _exit(1);
+        }
+        dup2(fdOut, STDOUT_FILENO);
+        close(fdOut);
+    }
+}
+
+static void attendre_processus(pid_t pid)
+{
+    int status = 0;
+    while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+    }
+}
+
 static void do_execute(struct Shell *this, const struct StringVector *args)
 {
     size_t nb_args = string_vector_size(args);
@@ -311,111 +377,115 @@ static void do_execute(struct Shell *this, const struct StringVector *args)
         return;
     }
 
-    char **argv = malloc((nb_args + 1) * sizeof(char *));
-    if (argv == NULL) {
-        perror("malloc");
-        return;
-    }
+    size_t debuts[MAX_CMDS];
+    size_t fins[MAX_CMDS];
+    pid_t pids[MAX_CMDS];
+    size_t nb_cmds = 0;
+    size_t debut = 0;
 
-    // fichiers des redirections et NULL s il n y en a pas
-    char *entree = NULL;
-    char *sortie = NULL;
-
-    // on range les mots dans argv sauf les redirections
-    // un < ou un > est suivi du nom du fichier qu on garde à part
-    size_t nb_argv = 0;
-    for (size_t i = 0; i < nb_args; i++) {
-        char *mot = string_vector_get(args, i);
-        if (strcmp(mot, "<") == 0 || strcmp(mot, ">") == 0) {
-            if (i + 1 >= nb_args) {
-                fprintf(stderr, "redirection sans nom de fichier\n");
-                free(argv);
+    for (size_t i = 0; i <= nb_args; i++) {
+        if (i == nb_args || strcmp(string_vector_get(args, i), "|") == 0) {
+            if (i == debut) {
+                fprintf(stderr, "syntaxe de pipe invalide\n");
                 return;
             }
-            if (mot[0] == '<') {
-                entree = string_vector_get(args, i + 1);
-            } else {
-                sortie = string_vector_get(args, i + 1);
+            if (nb_cmds >= MAX_CMDS) {
+                fprintf(stderr, "trop de commandes dans le pipe\n");
+                return;
             }
-            // on saute le nom du fichier
-            i++;
-        } else {
-            argv[nb_argv] = mot;
-            nb_argv++;
+            debuts[nb_cmds] = debut;
+            fins[nb_cmds] = i;
+            nb_cmds++;
+            debut = i + 1;
         }
     }
-    argv[nb_argv] = NULL;
 
-    // il ne reste que des redirections donc pas de commande à lancer
-    if (nb_argv == 0) {
-        fprintf(stderr, "redirection sans commande\n");
+    int prev_fd = -1;
+    bool erreur = false;
+    size_t nb_lances = 0;
+
+    for (size_t k = 0; k < nb_cmds; k++) {
+        char **argv = malloc((fins[k] - debuts[k] + 1) * sizeof(char *));
+        char *entree = NULL;
+        char *sortie = NULL;
+        if (argv == NULL) {
+            perror("malloc");
+            erreur = true;
+            break;
+        }
+        if (!preparer_segment(args, debuts[k], fins[k], argv, &entree, &sortie)) {
+            free(argv);
+            erreur = true;
+            break;
+        }
+
+        int fds[2] = {-1, -1};
+        if (k < nb_cmds - 1 && pipe(fds) == -1) {
+            perror("pipe");
+            free(argv);
+            erreur = true;
+            break;
+        }
+
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid < 0) {
+            perror("fork");
+            if (k < nb_cmds - 1) {
+                close(fds[0]);
+                close(fds[1]);
+            }
+            free(argv);
+            erreur = true;
+            break;
+        }
+
+        if (pid == 0) {
+            if (prev_fd != -1) {
+                dup2(prev_fd, STDIN_FILENO);
+                close(prev_fd);
+            }
+            if (k < nb_cmds - 1) {
+                close(fds[0]);
+                dup2(fds[1], STDOUT_FILENO);
+                close(fds[1]);
+            }
+            appliquer_redirections(entree, sortie);
+            execvp(argv[0], argv);
+            perror(argv[0]);
+            _exit(127);
+        }
+
+        pids[nb_lances++] = pid;
         free(argv);
+        if (prev_fd != -1) {
+            close(prev_fd);
+            prev_fd = -1;
+        }
+        if (k < nb_cmds - 1) {
+            close(fds[1]);
+            prev_fd = fds[0];
+        }
+    }
+
+    if (prev_fd != -1) {
+        close(prev_fd);
+    }
+
+    if (erreur || !background) {
+        for (size_t k = 0; k < nb_lances; k++) {
+            attendre_processus(pids[k]);
+        }
         return;
     }
 
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid < 0) {
-        perror("fork");
-        free(argv);
-        return;
-    }
-    if (pid == 0) {
-        // redirection de l entrée
-        // la commande lit dans le fichier au lieu du terminal
-        if (entree != NULL) {
-            // ouverture du fichier à lire
-            int fdInput = open(entree, O_RDONLY);
-            if (fdInput == -1) {
-                perror(entree);
-                _exit(1);
-            }
-            // l entrée standard pointe maintenant sur le fichier
-            dup2(fdInput, STDIN_FILENO);
-            // on ferme le fichier une fois la redirection faite
-            close(fdInput);
-        }
-
-        // redirection de la sortie
-        // la commande écrit dans le fichier au lieu du terminal
-        if (sortie != NULL) {
-            // o_creat crée le fichier s il n existe pas
-            // o_wronly ouvre le fichier en écriture seulement
-            // o_trunc remplace ce qui est déjà écrit dans le fichier
-            // 0644 donne les droits comme avec chmod
-            int fdOut = open(sortie, O_CREAT | O_WRONLY | O_TRUNC, 0644);
-            if (fdOut == -1) {
-                perror(sortie);
-                _exit(1);
-            }
-            // la sortie standard pointe maintenant sur le fichier
-            dup2(fdOut, STDOUT_FILENO);
-            // on ferme le fichier une fois la redirection faite
-            close(fdOut);
-        }
-
-        // on lance la commande qui garde les redirections
-        execvp(argv[0], argv);
-        perror(argv[0]);
-        _exit(127);
-    }
-
-    free(argv);
-    if (background) {
-        char *cmd = join_tokens_alloc(args, 0, nb_args);
-        if (cmd != NULL) {
-            printf("[%d] %s\n", (int)pid, cmd);
-            shell_add_job(this, pid, cmd);
-            free(cmd);
-        } else {
-            printf("[%d]\n", (int)pid);
-        }
+    char *cmd = join_tokens_alloc(args, 0, nb_args);
+    if (cmd != NULL) {
+        printf("[%d] %s\n", (int)pids[nb_lances - 1], cmd);
+        shell_add_job(this, pids[nb_lances - 1], cmd);
+        free(cmd);
     } else {
-        int status = 0;
-        // waitpid peut être coupé par sigchld quand un job finit
-        // dans ce cas errno vaut eintr et on recommence l attente
-        while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
-        }
+        printf("[%d]\n", (int)pids[nb_lances - 1]);
     }
 }
 
