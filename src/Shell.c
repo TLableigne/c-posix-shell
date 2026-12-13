@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,6 +100,45 @@ static void shell_remove_job(struct Shell *this, pid_t pid)
             return;
         }
     }
+}
+
+// shell utilisé par la fonction du signal sigchld qui ne reçoit que le numéro du signal
+static struct Shell *shell_courant = NULL;
+
+// récupère les jobs terminés sans bloquer et les retire de la table
+// renvoie le nombre de jobs terminés
+static int verifier_jobs(struct Shell *this)
+{
+    int nb_termines = 0;
+    size_t i = 0;
+    while (i < this->job_count) {
+        pid_t pid = this->jobs[i].pid;
+        int status = 0;
+        // wnohang renvoie tout de suite 0 si le fils tourne encore
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            printf("\n[%d] terminé : %s\n", (int)pid, this->jobs[i].command);
+            shell_remove_job(this, pid);
+            nb_termines++;
+        } else {
+            i++;
+        }
+    }
+    return nb_termines;
+}
+
+// appelée à chaque fois qu un fils s arrête
+static void on_sigchld(int sig)
+{
+    // on remet la fonction car sur certains systèmes signal ne marche qu une fois
+    signal(sig, on_sigchld);
+    if (shell_courant == NULL) {
+        return;
+    }
+    // si un job s est terminé on réaffiche le prompt
+    if (verifier_jobs(shell_courant) > 0) {
+        printf("%d> ", shell_courant->line_number);
+    }
+    fflush(stdout);
 }
 
 static void do_exit(struct Shell *this, const struct StringVector *args)
@@ -202,6 +243,13 @@ static void do_rappel(struct Shell *this, const struct StringVector *args)
         _exit(EXIT_SUCCESS);
     }
 
+    // le rappel tourne en arrière plan donc on le range dans la table des jobs
+    // comme ça sigchld le récupère quand il finit et il ne reste pas en zombie
+    char *cmd = join_tokens_alloc(args, 0, nb_args);
+    if (cmd != NULL) {
+        shell_add_job(this, pid, cmd);
+        free(cmd);
+    }
     free(msg);
 }
 
@@ -225,14 +273,21 @@ static void do_wait(struct Shell *this, const struct StringVector *args)
         printf("Usage: wait <pid>\n");
         return;
     }
+    // on coupe sigchld pendant l attente
+    // sinon la fonction du signal récupère le fils avant nous
+    signal(SIGCHLD, SIG_DFL);
     int status = 0;
     pid_t res = waitpid(target, &status, 0);
+    signal(SIGCHLD, on_sigchld);
     if (res == -1) {
         perror("waitpid");
+        verifier_jobs(this);
         return;
     }
 
     shell_remove_job(this, target);
+    // d autres jobs ont pu finir pendant l attente
+    verifier_jobs(this);
     if (WIFEXITED(status)) {
         printf("le processus %d s'est terminé avec le code de retour %d\n",
                (int)target, WEXITSTATUS(status));
@@ -290,7 +345,10 @@ static void do_execute(struct Shell *this, const struct StringVector *args)
         }
     } else {
         int status = 0;
-        waitpid(pid, &status, 0);
+        // waitpid peut être coupé par sigchld quand un job finit
+        // dans ce cas errno vaut eintr et on recommence l attente
+        while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+        }
     }
 }
 
@@ -301,6 +359,10 @@ void shell_init(struct Shell *s)
     s->buffer_size = 100;
     s->buffer = malloc(s->buffer_size * sizeof(char));
     s->job_count = 0;
+
+    // on branche la fonction on_sigchld sur le signal envoyé quand un fils s arrête
+    shell_courant = s;
+    signal(SIGCHLD, on_sigchld);
 }
 
 void shell_run(struct Shell *s)
@@ -311,6 +373,8 @@ void shell_run(struct Shell *s)
     s->running = true;
     printf("* Shell started\n");
     while (s->running) {
+        // un job a pu finir avant d être rangé dans la table donc on vérifie à chaque tour
+        verifier_jobs(s);
         shell_read_line(s);
         if (s->running) {
             shell_execute_line(s);
@@ -334,7 +398,17 @@ void shell_read_line(struct Shell *s)
     printf("%d> ", s->line_number);
     fflush(stdout);
 
-    ssize_t nread = getline(&(s->buffer), &(s->buffer_size), stdin);
+    ssize_t nread;
+    // getline peut être coupé par sigchld quand un job finit pendant la saisie
+    // dans ce cas errno vaut eintr et on relit la ligne au lieu de quitter
+    do {
+        errno = 0;
+        nread = getline(&(s->buffer), &(s->buffer_size), stdin);
+        if (nread == -1 && errno == EINTR) {
+            clearerr(stdin);
+        }
+    } while (nread == -1 && errno == EINTR);
+
     if (nread == -1) {
         s->running = false;
         s->buffer[0] = '\0';
