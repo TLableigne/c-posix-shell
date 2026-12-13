@@ -1,20 +1,13 @@
 #include <stdlib.h>
-#include <unistd.h>
-#include <string.h>
-#include <stdio.h>
-#include <stdbool.h>
-#include "StringVector.h"
 
 #include "Shell.h"
 
-
-int main(int argc, char** argv)
+int main(void)
 {
-    (void)argc;
-    (void)argv;
+    // on crée le shell on le lance puis on le libère
     struct Shell shell;
-    shell_init(& shell);
-    shell_run(& shell);
-    shell_free(& shell);
-    return (EXIT_SUCCESS);
+    shell_init( &shell );
+    shell_run( &shell );
+    shell_free( &shell );
+    return EXIT_SUCCESS;
 }

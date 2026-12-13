@@ -187,6 +187,7 @@ static void do_rappel(struct Shell *this, const struct StringVector *args)
         return;
     }
 
+    fflush(stdout);
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -264,6 +265,7 @@ static void do_execute(struct Shell *this, const struct StringVector *args)
     }
     argv[nb_args] = NULL;
 
+    fflush(stdout);
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -335,6 +337,8 @@ void shell_read_line(struct Shell *s)
     ssize_t nread = getline(&(s->buffer), &(s->buffer_size), stdin);
     if (nread == -1) {
         s->running = false;
+        s->buffer[0] = '\0';
+        printf("\n");
     }
 }
 
