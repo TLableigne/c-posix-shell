@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+._*
+
+# Compilation
+build/
+*.o
+myshell
+
+# Éditeurs
+.vscode/
+.idea/
+*~
+*.swp
