@@ -142,6 +142,18 @@ static void on_sigchld(int sig)
     fflush(stdout);
 }
 
+/* debut gestion SIGINT (non termine)
+static void on_sigint(int sig)
+{
+    (void)sig;
+    if (shell_courant != NULL && shell_courant->fg_pid > 0) {
+        kill(shell_courant->fg_pid, SIGINT);
+    }
+    printf("\n%d> ", shell_courant->line_number);
+    fflush(stdout);
+}
+*/
+
 static void do_exit(struct Shell *this, const struct StringVector *args)
 {
     (void)args;
