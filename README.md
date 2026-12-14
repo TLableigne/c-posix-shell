@@ -1,93 +1,242 @@
-# s3.04-shell-sabri-lableigne
+# myshell
 
+MiniShell écrit en C dans cadre de laa SAE 3.4, du module de R3.05 Programmation système .
 
+Auteurs : Zakaria SABRI et Thomas LABLEIGNE _Avec l'aide des corrections de TD de Joachim ROSSEEL_
 
-## Getting started
+## Compilation et lancement
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+Le projet se compile sous Linux, sous macOS ou sous Windows (ave WSL). 
 
 ```
-cd existing_repo
-git remote add origin https://gitlab-ce.iut.u-bordeaux.fr/zsabri/s3.04-shell-sabri-lableigne.git
-git branch -M main
-git push -uf origin main
+make          # compile et produit l'exécutable myshell
+make run      # compile si besoin puis lance le shell
+make clean    # supprime build/ et myshell
 ```
 
-## Integrate with your tools
+On peut aussi lancer le shell directement avec `./myshell` après `make`. On le quitte avec `exit` ou Ctrl-D.
 
-* [Set up project integrations](https://gitlab-ce.iut.u-bordeaux.fr/zsabri/s3.04-shell-sabri-lableigne/-/settings/integrations)
+## Organisation du code
 
-## Collaborate with your team
+```
+include/Shell.h         struct Shell, struct Job et les fonctions publiques du shell
+src/Shell.c             boucle du shell, table des actions, commandes internes, exécution
+include/StringVector.h  tableau dynamique de chaînes
+src/StringVector.c      découpage d'une ligne en mots
+src/main.c              crée le shell, le lance puis le libère
+Makefile                fichier makefile qui compile le code
+```
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Chaque ligne lue est découpée en mots. Le premier mot sert à chercher l'action dans une table qui associe un nom de commande à une fonction (`get_action`). Si le nom n'est pas dans la table, la ligne est exécutée comme une commande externe par `do_execute`.
 
-## Test and Deploy
+orga du dépôt : une branche par membre (`zakaria` et `lableigne`) avec le code de départ de chacun, puis `main`, où les deux codes ont été fuisionnéé et où les fonctionnalités ont été ajoutées une par une.
 
-Use the built-in continuous integration in GitLab.
+## Fonctionnalités et traces d'exécution
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Les traces ci-dessous ont été obtenues en lançant `myshell` dans un dossier qui contient un fichier `test1.txt` de 5 lignes. Les numéros de processus changent à chaque exécution.
 
-***
+### Prompt numéroté, help, ? et exit
 
-# Editing this README
+Le texte affiche le numéro de la ligne. `help` et `?` listent les commandes internes. Une commande qui n'existe pas est signalée par `execvp`.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```
+* Shell started
+1> help
+-> commands: exit, cd, pwd, help, ?, !, rappel, wait, jobs.
+2> ?
+-> commands: exit, cd, pwd, help, ?, !, rappel, wait, jobs.
+3> truc
+truc: No such file or directory
+4> exit
+* Shell stopped
+```
 
-## Suggestions for a good README
+### cd et pwd
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+`cd` sans argument va dans le dossier de la variable `HOME`.
 
-## Name
-Choose a self-explaining name for your project.
+```
+* Shell started
+1> pwd
+/tmp/demo
+2> cd /tmp
+3> pwd
+/tmp
+4> cd
+5> pwd
+/tmp/demo
+6> cd inexistant
+cd: No such file or directory
+7> exit
+* Shell stopped
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### Ctrl-D
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+Ctrl-D sur une ligne vide arrête le shell, comme `exit`.
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```
+* Shell started
+1> 
+* Shell stopped
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+### Commande ! et sous-shell
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+`! commande` exécute la commande avec `system()`. `!` seul lance un sous-shell, celui de la variable `SHELL` ou `/bin/bash` par défaut.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+```
+* Shell started
+1> ! echo bonjour depuis system
+bonjour depuis system
+2> !
+* Starting sub shell
+$ echo dans le sous shell
+dans le sous shell
+$ exit
+* Ending sub shell
+3> exit
+* Shell stopped
+```
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+### Commandes externes
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+Toute commande qui n'est pas interne est lancée par un processus fils avec `fork` et `execvp`. Le shell attend la fin du fils avec `waitpid`.
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+```
+* Shell started
+1> ls
+test1.txt
+2> echo bonjour le monde
+bonjour le monde
+3> wc -l test1.txt
+5 test1.txt
+4> exit
+* Shell stopped
+```
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+### Arrière-plan, jobs et SIGCHLD
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+Avec `&` en dernier mot, le shell n'attend pas le fils. Il affiche son PID et le range dans la table des jobs, que `jobs` affiche. Quand un fils se termine, le signal `SIGCHLD` prévient le shell : il affiche la commande terminée, la retire de la table et récupère le fils pour qu'il ne reste pas en zombie.
 
-## License
-For open source projects, say how it is licensed.
+```
+* Shell started
+1> sleep 3 &
+[24] sleep 3
+2> jobs
+[24] sleep 3
+3> 
+[24] terminé : sleep 3
+3> jobs
+4> exit
+* Shell stopped
+```
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+### wait
+
+`wait <pid>` attend la fin d'un job et affiche son code de retour.
+
+```
+* Shell started
+1> sleep 2 &
+[12] sleep 2
+2> jobs
+[12] sleep 2
+3> wait 12
+le processus 12 s'est terminé avec le code de retour 0
+4> jobs
+5> wait 99999
+waitpid: No child processes
+6> exit
+* Shell stopped
+```
+
+### rappel
+
+`rappel <secondes> <message>` crée un fils qui attend le délai puis affiche le message, sans bloquer le shell. Le rappel est rangé dans la table des jobs.
+
+```
+* Shell started
+1> rappel 2 pause cafe
+2> jobs
+[26] rappel 2 pause cafe
+3> 
+RAPPEL : pause cafe
+
+[26] terminé : rappel 2 pause cafe
+3> exit
+* Shell stopped
+```
+
+### Redirections < et >
+
+Dans le fils, avant `execvp`, le fichier est ouvert avec `open` puis branché sur l'entrée ou la sortie standard avec `dup2`. `>` crée le fichier s'il n'existe pas et remplace son contenu.
+
+```
+* Shell started
+1> ls > liste.txt
+2> cat liste.txt
+liste.txt
+test1.txt
+3> < test1.txt sort
+banane
+cerise
+kiwi
+pomme
+pomme
+4> < test1.txt sort > tri.txt
+5> cat tri.txt
+banane
+cerise
+kiwi
+pomme
+pomme
+6> cat < inexistant
+inexistant: No such file or directory
+7> ls >
+redirection sans nom de fichier
+8> exit
+* Shell stopped
+```
+
+### Tubes |
+
+Chaque commande du tube est lancée dans son propre fils. Un `pipe` relie la sortie de chaque commande à l'entrée de la suivante. Les redirections marchent aussi dans un tube.
+
+```
+* Shell started
+1> cat test1.txt | sort
+banane
+cerise
+kiwi
+pomme
+pomme
+2> cat test1.txt | sort | uniq | wc -l
+4
+3> < test1.txt sort | uniq > uniques.txt
+4> cat uniques.txt
+banane
+cerise
+kiwi
+pomme
+5> ls |
+syntaxe de pipe invalide
+6> exit
+* Shell stopped
+```
+
+## Ce qui n'est pas fait
+
+- **Gestion de Ctrl-C (SIGINT).** 
+- **Alias** 
+- **Redirection `>>`** 
+
+## Bugs connus
+
+- **Ctrl-C** ferme le shell et tue aussi les jobs en arrière-plan
+- **Redirections sur les commandes internes** : `pwd > pwd.txt` affiche à l'écran et crée pas de fichier
+- **Tube en arrière-plan** : avec `sleep 1 | sleep 1 &` seul le dernier PID est rangé dans les jobs, le premier `sleep` reste en zombie
+- **Guillemets** pas gérés : `echo "deux mots"` affiche les guillemets
+- **rappel** : `rappel abc message` se lance direct car `atoi("abc")` vaut 0
+- **SIGCHLD** : la fonction du signal utilise `printf` et modifie la table des jobs, pas sûr en théorie
+- **help** cite pas les redirections et les tubes, et le message est en anglais
